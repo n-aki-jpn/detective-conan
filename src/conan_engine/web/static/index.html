@@ -2016,10 +2016,10 @@
         <div class="nav-menu-section-row">
           <button type="button" id="bgm-menu-toggle-btn" class="btn btn-secondary nav-audio-toggle-btn"
             onclick="toggleBgm()" aria-label="BGMのON/OFF" title="BGM ON/OFF">🎵 BGM</button>
-          <input id="bgm-volume-slider" type="range" min="0" max="1" step="0.05" value="0.35"
+          <input id="bgm-volume-slider" type="range" min="0" max="1" step="0.05" value="0.15"
             oninput="setBgmVolume(this.value)" aria-label="BGM音量"
             style="flex:1; min-width:0; accent-color:#38bdf8; cursor:pointer;" title="BGM音量">
-          <span id="bgm-volume-val" class="nav-audio-val">35%</span>
+          <span id="bgm-volume-val" class="nav-audio-val">15%</span>
         </div>
         <div class="nav-menu-section-row">
           <button type="button" id="se-toggle-btn" class="btn btn-secondary nav-audio-toggle-btn"
@@ -7144,8 +7144,8 @@
       lose: document.getElementById('lose-bgm'),
     };
     let bgmEnabled = localStorage.getItem('conan_bgm_enabled') !== 'false';
-    let bgmVolume = parseFloat(localStorage.getItem('conan_bgm_volume') || '0.35');
-    if (isNaN(bgmVolume)) bgmVolume = 0.35;
+    let bgmVolume = parseFloat(localStorage.getItem('conan_bgm_volume') || '0.15');
+    if (isNaN(bgmVolume)) bgmVolume = 0.15;
     bgmVolume = Math.max(0, Math.min(1, bgmVolume));
 
     if (bgmAudio) {
