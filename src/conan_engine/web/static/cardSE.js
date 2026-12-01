@@ -1,8 +1,11 @@
+const SE_MASTER_BOOST = 3.2;
+
 class CardGameSE {
   constructor() {
     this.ctx = null;
     this.noiseBuffer = null;
     this.masterGain = null;
+    this.compressor = null;
     this.volume = 0.7;
     this.muted = false;
   }
@@ -10,7 +13,7 @@ class CardGameSE {
   _syncMasterGain() {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setValueAtTime(
-        this.muted ? 0 : this.volume,
+        this.muted ? 0 : this.volume * SE_MASTER_BOOST,
         this.ctx.currentTime
       );
     }
@@ -37,7 +40,14 @@ class CardGameSE {
       if (!this.ctx) {
         this.ctx = new AudioCtx();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.connect(this.ctx.destination);
+        this.compressor = this.ctx.createDynamicsCompressor();
+        this.compressor.threshold.setValueAtTime(-6, this.ctx.currentTime);
+        this.compressor.knee.setValueAtTime(6, this.ctx.currentTime);
+        this.compressor.ratio.setValueAtTime(8, this.ctx.currentTime);
+        this.compressor.attack.setValueAtTime(0.002, this.ctx.currentTime);
+        this.compressor.release.setValueAtTime(0.1, this.ctx.currentTime);
+        this.masterGain.connect(this.compressor);
+        this.compressor.connect(this.ctx.destination);
         this._createNoiseBuffer();
       }
       this._syncMasterGain();
@@ -83,7 +93,7 @@ class CardGameSE {
 
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.01, t);
-    gain.gain.linearRampToValueAtTime(0.22, t + 0.02);
+    gain.gain.linearRampToValueAtTime(0.35, t + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
 
     src.connect(filter).connect(gain).connect(this.masterGain);
@@ -189,7 +199,7 @@ class CardGameSE {
 
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.01, t);
-    gain.gain.linearRampToValueAtTime(0.12, t + 0.015);
+    gain.gain.linearRampToValueAtTime(0.2, t + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
 
     osc.connect(gain).connect(this.masterGain);
