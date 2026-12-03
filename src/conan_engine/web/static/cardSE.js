@@ -1,4 +1,4 @@
-const SE_MASTER_BOOST = 3.2;
+const SE_MASTER_BOOST = 6.0;
 
 class CardGameSE {
   constructor() {
@@ -41,9 +41,9 @@ class CardGameSE {
         this.ctx = new AudioCtx();
         this.masterGain = this.ctx.createGain();
         this.compressor = this.ctx.createDynamicsCompressor();
-        this.compressor.threshold.setValueAtTime(-6, this.ctx.currentTime);
-        this.compressor.knee.setValueAtTime(6, this.ctx.currentTime);
-        this.compressor.ratio.setValueAtTime(8, this.ctx.currentTime);
+        this.compressor.threshold.setValueAtTime(-1.5, this.ctx.currentTime);
+        this.compressor.knee.setValueAtTime(2, this.ctx.currentTime);
+        this.compressor.ratio.setValueAtTime(12, this.ctx.currentTime);
         this.compressor.attack.setValueAtTime(0.002, this.ctx.currentTime);
         this.compressor.release.setValueAtTime(0.1, this.ctx.currentTime);
         this.masterGain.connect(this.compressor);
@@ -93,7 +93,7 @@ class CardGameSE {
 
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.01, t);
-    gain.gain.linearRampToValueAtTime(0.35, t + 0.02);
+    gain.gain.linearRampToValueAtTime(0.75, t + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
 
     src.connect(filter).connect(gain).connect(this.masterGain);
@@ -117,7 +117,7 @@ class CardGameSE {
     filter.frequency.exponentialRampToValueAtTime(600, t + 0.06);
 
     const nGain = this.ctx.createGain();
-    nGain.gain.setValueAtTime(0.3, t);
+    nGain.gain.setValueAtTime(0.55, t);
     nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
 
     src.connect(filter).connect(nGain).connect(this.masterGain);
@@ -131,7 +131,7 @@ class CardGameSE {
     osc.frequency.exponentialRampToValueAtTime(55, t + 0.06);
 
     const oGain = this.ctx.createGain();
-    oGain.gain.setValueAtTime(0.28, t);
+    oGain.gain.setValueAtTime(0.45, t);
     oGain.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
 
     osc.connect(oGain).connect(this.masterGain);
@@ -157,7 +157,7 @@ class CardGameSE {
       filter.Q.value = 2.2;
 
       const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.18, t);
+      gain.gain.setValueAtTime(0.55, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
 
       src.connect(filter).connect(gain).connect(this.masterGain);
@@ -178,7 +178,7 @@ class CardGameSE {
     osc.frequency.exponentialRampToValueAtTime(1150, t + 0.035);
 
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.14, t);
+    gain.gain.setValueAtTime(0.38, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
 
     osc.connect(gain).connect(this.masterGain);
@@ -199,7 +199,7 @@ class CardGameSE {
 
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.01, t);
-    gain.gain.linearRampToValueAtTime(0.2, t + 0.015);
+    gain.gain.linearRampToValueAtTime(0.38, t + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
 
     osc.connect(gain).connect(this.masterGain);
@@ -220,7 +220,7 @@ class CardGameSE {
 
       const gain = this.ctx.createGain();
       gain.gain.setValueAtTime(0.01, t);
-      gain.gain.linearRampToValueAtTime(0.18, t + 0.01);
+      gain.gain.linearRampToValueAtTime(0.42, t + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
 
       osc.connect(gain).connect(this.masterGain);
@@ -241,7 +241,7 @@ class CardGameSE {
       osc.frequency.setValueAtTime(freq, t);
 
       const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.setValueAtTime(0.36, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
 
       osc.connect(gain).connect(this.masterGain);
