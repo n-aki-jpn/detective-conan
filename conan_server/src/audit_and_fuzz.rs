@@ -304,6 +304,7 @@ pub fn run_static_card_audit(catalog: &CardCatalog, out_path: &str) -> StaticAud
                     if !cost_text.is_empty() {
                         let parsed_cost = parse_clause_cost(&clause);
                         let has_any = parsed_cost.requires_sleep
+                            || parsed_cost.requires_stun
                             || parsed_cost.hand_remove > 0
                             || parsed_cost.field_sleep > 0
                             || parsed_cost.evidence_remove > 0

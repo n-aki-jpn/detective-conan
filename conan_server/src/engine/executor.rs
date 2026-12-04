@@ -180,6 +180,18 @@ impl MatchEngine {
                 return false;
             }
         }
+        if cost.requires_stun {
+            let not_stun = ps
+                .field
+                .iter()
+                .find(|c| c.instance_id == actor_id)
+                .or_else(|| ps.partner.as_ref().filter(|p| p.instance_id == actor_id))
+                .map(|c| c.orientation != CardOrientation::STUN)
+                .unwrap_or(false);
+            if !not_stun {
+                return false;
+            }
+        }
         if cost.hand_remove > 0 {
             if let Some(ref hf) = cost.hand_filter {
                 let fc = ps.effective_file_count() as i32;
@@ -288,6 +300,16 @@ impl MatchEngine {
                 }
                 if let Some(c) = ps.field.iter_mut().find(|c| c.instance_id == actor_id) {
                     c.orientation = CardOrientation::SLEEP;
+                }
+            }
+            if cost.requires_stun {
+                if let Some(ref mut p) = ps.partner {
+                    if p.instance_id == actor_id {
+                        p.orientation = CardOrientation::STUN;
+                    }
+                }
+                if let Some(c) = ps.field.iter_mut().find(|c| c.instance_id == actor_id) {
+                    c.orientation = CardOrientation::STUN;
                 }
             }
             if pay_hand_auto {

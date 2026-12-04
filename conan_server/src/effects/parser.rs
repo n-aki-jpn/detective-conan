@@ -114,6 +114,7 @@ pub fn parse_clause_cost(clause: &str) -> ClauseCost {
     if let Some(colon_idx) = clean.find('：') {
         let prefix = &clean[..colon_idx];
         cost.requires_sleep = prefix.contains("【スリープ】");
+        cost.requires_stun = prefix.contains("〚スタンさせる〛");
         let (hc, hf) = extract_hand_remove_spec(prefix);
         cost.hand_remove = hc;
         cost.hand_filter = hf;

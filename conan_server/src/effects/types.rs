@@ -346,6 +346,7 @@ impl Default for TargetFilter {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClauseCost {
     pub requires_sleep: bool,
+    pub requires_stun: bool,
     pub hand_remove: usize,
     pub hand_filter: Option<TargetFilter>,
     pub field_sleep: usize,

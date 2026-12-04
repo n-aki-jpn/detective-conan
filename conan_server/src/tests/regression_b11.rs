@@ -1365,5 +1365,111 @@ fn test_b11003_multi_declare_self_lv4_minus_and_b11057_b11017_full_scenario() {
             "対象（裏向きセットカード持ちキャラ）がいない場合はB11019が宣言不可であること"
         );
     }
+
+    #[test]
+    fn test_b11056_self_stun_cost_prevents_repeated_declare() {
+        let catalog = load_test_catalog();
+        let mut engine = engine::MatchEngine::new(catalog);
+        engine.player_order = vec!["p1".to_string(), "p2".to_string()];
+        engine.turn_player_id = "p1".to_string();
+        engine.phase = models::MatchPhase::MAIN;
+        engine.turn = 8;
+
+        let mut ps1 = engine::PlayerState::new("p1".to_string());
+        ps1.partner = Some(test_inst(
+            "p1_partner",
+            "B01060", // 赤パートナー
+            "p1",
+            models::Zone::PARTNER,
+            models::CardOrientation::ACTIVE,
+        ));
+        ps1.field.push(test_inst(
+            "b11056",
+            "B11056", // 羽田秀𠮷（SLEEP状態で【パートナー赤】【宣言】〚スタンさせる〛）
+            "p1",
+            models::Zone::FIELD,
+            models::CardOrientation::SLEEP,
+        ));
+
+        let mut ps2 = engine::PlayerState::new("p2".to_string());
+        ps2.field.push(test_inst(
+            "opp_char",
+            "B11085",
+            "p2",
+            models::Zone::FIELD,
+            models::CardOrientation::SLEEP,
+        ));
+
+        engine.players.insert("p1".to_string(), ps1);
+        engine.players.insert("p2".to_string(), ps2);
+
+        engine.prompt_main_action("p1");
+        let dec = engine.pending_decision.clone().unwrap();
+        let actors = dec["options"]["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["type"] == "DECLARE")
+            .and_then(|a| a["actors"].as_array())
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            actors.iter().any(|a| a["actorId"] == "b11056"),
+            "SLEEP状態のB11056は宣言可能であること"
+        );
+
+        engine
+            .submit_decision(
+                "p1",
+                &serde_json::json!({"value": {"type": "DECLARE", "actorId": "b11056"}}),
+            )
+            .unwrap();
+
+        if let Some(tdec) = engine.pending_decision.clone() {
+            if tdec["kind"] == "targetSelect" {
+                engine
+                    .submit_decision(
+                        "p1",
+                        &serde_json::json!({
+                            "value": {
+                                "targetId": "opp_char",
+                                "targetIds": ["opp_char"],
+                                "actorId": "b11056",
+                                "effectType": "AP_DEBUFF"
+                            }
+                        }),
+                    )
+                    .unwrap();
+            }
+        }
+
+        let shukichi = engine
+            .players
+            .get("p1")
+            .unwrap()
+            .field
+            .iter()
+            .find(|c| c.instance_id == "b11056")
+            .unwrap();
+        assert_eq!(
+            shukichi.orientation,
+            models::CardOrientation::STUN,
+            "宣言コスト支払いでB11056がSTUN状態になること"
+        );
+
+        let dec2 = engine.pending_decision.clone().unwrap();
+        let actors2 = dec2["options"]["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["type"] == "DECLARE")
+            .and_then(|a| a["actors"].as_array())
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            !actors2.iter().any(|a| a["actorId"] == "b11056"),
+            "STUN後のB11056は再度宣言できないこと"
+        );
+    }
 }
 
