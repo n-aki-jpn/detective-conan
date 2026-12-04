@@ -155,6 +155,76 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    if args.get(1).map(|s| s.as_str()) == Some("bench") {
+        let pairs_per_matchup: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(2);
+        let seed: u64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(42);
+        let mut decks: Vec<(String, models::DeckDefinition)> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir("data/dummy/decks") {
+            let mut paths: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
+                .collect();
+            paths.sort();
+            for p in paths {
+                if let Ok(d) = MatchManager::load_deck(&p) {
+                    let name = p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("deck")
+                        .to_string();
+                    decks.push((name, d));
+                }
+            }
+        }
+        if decks.is_empty() {
+            decks.push(("default".to_string(), mgr.deck_def.clone()));
+        }
+        let w = agent::CpuWeights::load_or_default("data/cpu_weights.json");
+        let report = agent::run_autoresearch_benchmark(
+            &mgr.catalog,
+            &decks,
+            pairs_per_matchup,
+            seed,
+            &w,
+        );
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+        return Ok(());
+    }
+
+    if args.get(1).map(|s| s.as_str()) == Some("train-multi") {
+        let generations: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20);
+        let pairs_per_gen: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(12);
+        let save_path = args
+            .get(4)
+            .map(|s| s.as_str())
+            .unwrap_or("data/cpu_weights.json");
+        let mut decks: Vec<(String, models::DeckDefinition)> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir("data/dummy/decks") {
+            let mut paths: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
+                .collect();
+            paths.sort();
+            for p in paths {
+                if let Ok(d) = MatchManager::load_deck(&p) {
+                    let name = p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("deck")
+                        .to_string();
+                    decks.push((name, d));
+                }
+            }
+        }
+        if decks.is_empty() {
+            decks.push(("default".to_string(), mgr.deck_def.clone()));
+        }
+        agent::train_cpu_multi_deck(&mgr.catalog, &decks, generations, pairs_per_gen, save_path);
+        return Ok(());
+    }
+
     let shared_state: SharedState = Arc::new(Mutex::new(mgr));
 
     let static_dir = PathBuf::from("src/conan_engine/web/static");

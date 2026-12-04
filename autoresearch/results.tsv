@@ -1,0 +1,13 @@
+exp_id	description	games	wins	losses	draws	win_rate	elo_diff	avg_ev_diff	avg_ms	status
+exp0	baseline_current_weights_no_search	108	50	55	3	0.4769	-16.1	-0.157	0.198	keep
+exp1	eot_rollout_6cand_8steps	108	29	77	2	0.2778	-166.0	-2.861	8.340	discard
+exp2a	discard	0.4676	-22.6	0.195	default weights + penalize equal-AP blocker on case attack (too passive)
+baseline_fixed	keep	0.5000	0.0	0.197	CRN-paired bench 5 42 (87W-87L-6D) with default weights
+exp3a	discard	0.5000	0.0	0.204	guard/cutin tie-breakers had zero winrate delta
+exp3b	discard	0.4583	-29.0	0.201	hintPlay re-scoring + 5th-slot penalty degraded winrate
+exp3c	discard	0.4944	-3.9	0.203	targetSelect own-field preservation & set_cards weight (-1 game delta)
+exp4	discard	0.4833	-11.6	0.196	train-multi 40x36 SPSA weights (17-dim noisy gradient underperformed default)
+exp5a	keep	0.5556	+38.8	1.044	HAND_PLAY top-3 same-turn EOT rollout with imperfect-info opp hand resample (96W-76L-8D)
+exp5b	keep	0.5861	+60.4	1.518	ACTION/DEDUCE top-3 same-turn EOT rollout (102W-71L-7D)
+exp5c	discard	0.5861	+60.4	1.507	NEXT_HINT Lv5 tempo at FILE 6 had zero delta
+exp5b_oos_seed999	keep	0.6361	+97.0	1.569	Out-of-sample verification bench 5 999 (111W-62L-7D)

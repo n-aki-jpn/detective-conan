@@ -30,6 +30,8 @@ struct RoomStateRecord {
     others_decided_since_snapshot: usize,
     #[serde(default)]
     rewind_request: Option<String>,
+    #[serde(default)]
+    cpu_difficulty: crate::agent::CpuDifficulty,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -150,6 +152,7 @@ async fn load_or_create_room(room_id: &str, env: &Env) -> Result<RoomStateRecord
         snapshot_actor: None,
         others_decided_since_snapshot: 0,
         rewind_request: None,
+        cpu_difficulty: crate::agent::CpuDifficulty::default(),
     };
     save_room(room_id, &rec, env).await?;
     Ok(rec)
@@ -179,7 +182,7 @@ fn run_cpu_turns(engine: &mut MatchEngine, rec: &mut RoomStateRecord) -> bool {
     }
     let agent = crate::agent::RandomAgent::with_difficulty(
         "player2",
-        crate::agent::CpuDifficulty::Normal,
+        rec.cpu_difficulty,
     );
     let mut changed = false;
     let mut last_decision_id = String::new();
@@ -277,7 +280,7 @@ fn build_obs_for(engine: &MatchEngine, player_id: &str, room_id: &str, rec: &Roo
     let mut obs = build_player_observation(engine, player_id);
     if let Some(obj) = obs.as_object_mut() {
         obj.insert("p2IsCpu".to_string(), json!(rec.is_cpu));
-        obj.insert("cpuDifficulty".to_string(), json!(0));
+        obj.insert("cpuDifficulty".to_string(), json!(rec.cpu_difficulty));
         obj.insert("roomId".to_string(), json!(room_id));
         obj.insert("p1Connected".to_string(), json!(true));
         obj.insert("p2Connected".to_string(), json!(rec.p2_joined));
@@ -451,6 +454,7 @@ pub async fn reset_room(mut req: Request, env: Env, catalog_json: &str) -> Resul
         snapshot_actor: None,
         others_decided_since_snapshot: 0,
         rewind_request: None,
+        cpu_difficulty: prev.as_ref().map(|p| p.cpu_difficulty).unwrap_or_default(),
     };
     let mut engine = match build_engine(catalog_json, &mut rec) {
         Ok(e) => e,
@@ -466,11 +470,24 @@ pub async fn set_cpu(mut req: Request, env: Env) -> Result<Response> {
     let body: Value = req.json().await.unwrap_or_else(|_| json!({}));
     let room_id = body.get("roomId").or_else(|| body.get("room_id")).and_then(|v| v.as_str()).unwrap_or("default").to_string();
     let is_cpu = body.get("isCpu").or_else(|| body.get("is_cpu")).and_then(|v| v.as_bool()).unwrap_or(true);
+    let diff = body
+        .get("difficulty")
+        .and_then(|v| serde_json::from_value::<crate::agent::CpuDifficulty>(v.clone()).ok());
 
     let mut rec = load_or_create_room(&room_id, &env).await?;
     rec.is_cpu = is_cpu;
+    if let Some(d) = diff {
+        rec.cpu_difficulty = d;
+    }
+    for cached in [&mut rec.cached_obs_p1, &mut rec.cached_obs_p2] {
+        if let Some(obj) = cached.as_mut().and_then(|v| v.as_object_mut()) {
+            obj.insert("p2IsCpu".to_string(), json!(rec.is_cpu));
+            obj.insert("cpuDifficulty".to_string(), json!(rec.cpu_difficulty));
+            obj.insert("waitingForPlayer2".to_string(), json!(!rec.is_cpu && !rec.p2_joined));
+        }
+    }
     save_room(&room_id, &rec, &env).await?;
-    Response::from_json(&json!({ "success": true, "isCpu": is_cpu }))
+    Response::from_json(&json!({ "success": true, "isCpu": is_cpu, "difficulty": rec.cpu_difficulty }))
 }
 
 pub async fn create_room(_req: Request, env: Env) -> Result<Response> {
@@ -489,6 +506,7 @@ pub async fn create_room(_req: Request, env: Env) -> Result<Response> {
         snapshot_actor: None,
         others_decided_since_snapshot: 0,
         rewind_request: None,
+        cpu_difficulty: crate::agent::CpuDifficulty::default(),
     };
     save_room(&room_id, &rec, &env).await?;
     Response::from_json(&json!({

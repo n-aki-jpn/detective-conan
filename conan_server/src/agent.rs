@@ -97,6 +97,9 @@ impl Default for CpuWeights {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+const EMBEDDED_CPU_WEIGHTS_JSON: &str = include_str!("../../data/cpu_weights.json");
+
 impl CpuWeights {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_or_default(path: &str) -> Self {
@@ -110,7 +113,7 @@ impl CpuWeights {
 
     #[cfg(target_arch = "wasm32")]
     pub fn load_or_default(_path: &str) -> Self {
-        Self::default()
+        serde_json::from_str(EMBEDDED_CPU_WEIGHTS_JSON).unwrap_or_default()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -244,6 +247,7 @@ pub struct RandomAgent {
     pub player_id: String,
     pub weights: CpuWeights,
     pub difficulty: CpuDifficulty,
+    pub use_lookahead: bool,
     last_turn: AtomicI32,
     hints_used_this_turn: AtomicUsize,
     last_hint_skipped: AtomicBool,
@@ -262,6 +266,7 @@ impl Clone for RandomAgent {
             player_id: self.player_id.clone(),
             weights: self.weights.clone(),
             difficulty: self.difficulty,
+            use_lookahead: self.use_lookahead,
             last_turn: AtomicI32::new(self.last_turn.load(Ordering::Relaxed)),
             hints_used_this_turn: AtomicUsize::new(self.hints_used_this_turn.load(Ordering::Relaxed)),
             last_hint_skipped: AtomicBool::new(self.last_hint_skipped.load(Ordering::Relaxed)),
@@ -282,6 +287,7 @@ impl RandomAgent {
             player_id: player_id.to_string(),
             weights: CpuWeights::load_or_default("data/cpu_weights.json"),
             difficulty: CpuDifficulty::Strongest,
+            use_lookahead: true,
             last_turn: AtomicI32::new(-1),
             hints_used_this_turn: AtomicUsize::new(0),
             last_hint_skipped: AtomicBool::new(false),
@@ -297,6 +303,39 @@ impl RandomAgent {
             player_id: player_id.to_string(),
             weights,
             difficulty: CpuDifficulty::Strongest,
+            use_lookahead: true,
+            last_turn: AtomicI32::new(-1),
+            hints_used_this_turn: AtomicUsize::new(0),
+            last_hint_skipped: AtomicBool::new(false),
+            opp_no_cutin_observations: AtomicUsize::new(0),
+            opp_cutin_used_count: AtomicUsize::new(0),
+            rng: Mutex::new(StdRng::seed_from_u64(seed)),
+        }
+    }
+
+    /// 凍結ベースライン用（探索なし・初期デフォルト重み）
+    pub fn baseline_strongest(player_id: &str, seed: u64) -> Self {
+        Self {
+            player_id: player_id.to_string(),
+            weights: CpuWeights::default(),
+            difficulty: CpuDifficulty::Strongest,
+            use_lookahead: false,
+            last_turn: AtomicI32::new(-1),
+            hints_used_this_turn: AtomicUsize::new(0),
+            last_hint_skipped: AtomicBool::new(false),
+            opp_no_cutin_observations: AtomicUsize::new(0),
+            opp_cutin_used_count: AtomicUsize::new(0),
+            rng: Mutex::new(StdRng::seed_from_u64(seed)),
+        }
+    }
+
+    /// 探索ロールアウト内部用の軽量エージェント（無限再帰防止のため use_lookahead=false）
+    fn new_rollout_agent(player_id: &str, weights: CpuWeights, seed: u64) -> Self {
+        Self {
+            player_id: player_id.to_string(),
+            weights,
+            difficulty: CpuDifficulty::Strongest,
+            use_lookahead: false,
             last_turn: AtomicI32::new(-1),
             hints_used_this_turn: AtomicUsize::new(0),
             last_hint_skipped: AtomicBool::new(false),
@@ -311,6 +350,7 @@ impl RandomAgent {
             player_id: player_id.to_string(),
             weights: CpuWeights::load_or_default("data/cpu_weights.json"),
             difficulty,
+            use_lookahead: true,
             last_turn: AtomicI32::new(-1),
             hints_used_this_turn: AtomicUsize::new(0),
             last_hint_skipped: AtomicBool::new(false),
@@ -325,6 +365,7 @@ impl RandomAgent {
             player_id: player_id.to_string(),
             weights,
             difficulty: CpuDifficulty::Strongest,
+            use_lookahead: true,
             last_turn: AtomicI32::new(-1),
             hints_used_this_turn: AtomicUsize::new(0),
             last_hint_skipped: AtomicBool::new(false),
@@ -818,6 +859,93 @@ impl RandomAgent {
         }
 
         score
+    }
+
+    /// ターン終了直前盤面専用の評価関数（勝敗決着＋解決編差＋線形証拠差＋パートナー温存を加味）
+    fn evaluate_turn_end_state(&self, engine: &MatchEngine, opp_id: &str) -> f64 {
+        if let Some(w) = &engine.winner_id {
+            return if w == &self.player_id {
+                1_000_000.0
+            } else {
+                -1_000_000.0
+            };
+        }
+        let mut score = self.evaluate_board_state(engine, opp_id);
+        if let (Some(my_ps), Some(opp_ps)) = (engine.players.get(&self.player_id), engine.players.get(opp_id)) {
+            let my_res = if my_ps.case_phase == CasePhase::RESOLUTION { 1 } else { 0 };
+            let opp_res = if opp_ps.case_phase == CasePhase::RESOLUTION { 1 } else { 0 };
+            score += (my_res - opp_res) as f64 * 2200.0;
+            score += (my_ps.evidence.len() as i32 - opp_ps.evidence.len() as i32) as f64 * 1600.0;
+            if let Some(partner) = &my_ps.partner {
+                if partner.orientation == CardOrientation::ACTIVE {
+                    score += 300.0;
+                }
+            }
+        }
+        score
+    }
+
+    /// 不完全情報準拠（相手手札を山札と再シャッフル）で、初手 first_action を適用して自ターン終了直前まで進めた盤面を評価する
+    fn rollout_candidate_to_eot(
+        &self,
+        engine: &MatchEngine,
+        opp_id: &str,
+        first_action: &Value,
+        search_seed: u64,
+    ) -> Option<f64> {
+        use rand::seq::SliceRandom;
+        let mut sim = engine.clone_for_search(search_seed);
+        if let Some(opp) = sim.players.get_mut(opp_id) {
+            let h_len = opp.hand.len();
+            if h_len > 0 {
+                let mut combined: Vec<_> = opp.deck.drain(..).chain(opp.hand.drain(..)).collect();
+                let mut hand_rng = StdRng::seed_from_u64(search_seed ^ 0xD1B5_4A32_D192_ED03);
+                combined.shuffle(&mut hand_rng);
+                for _ in 0..h_len {
+                    if let Some(c) = combined.pop() {
+                        opp.hand.push(c);
+                    }
+                }
+                opp.deck = combined;
+            }
+        }
+
+        let start_turn = sim.turn;
+        sim.submit_decision(&self.player_id, first_action).ok()?;
+
+        let me_sim = Self::new_rollout_agent(
+            &self.player_id,
+            self.weights.clone(),
+            search_seed ^ 0x1111_2222_3333_4444,
+        );
+        let opp_sim = Self::baseline_strongest(opp_id, search_seed ^ 0x5555_6666_7777_8888);
+
+        for _ in 0..24 {
+            if sim.winner_id.is_some() || sim.turn != start_turn {
+                break;
+            }
+            let Some(dec) = sim.pending_decision.clone() else {
+                break;
+            };
+            let pid = dec.get("playerId").and_then(|v| v.as_str()).unwrap_or("");
+            let ans = if pid == self.player_id {
+                me_sim.choose_action_with_engine(&sim, &dec)
+            } else if pid == opp_id {
+                opp_sim.choose_action_with_engine(&sim, &dec)
+            } else {
+                break;
+            };
+            if pid == self.player_id
+                && ans.pointer("/value/type").and_then(|v| v.as_str()) == Some("END_TURN")
+            {
+                break;
+            }
+            if sim.submit_decision(pid, &ans).is_err() {
+                break;
+            }
+        }
+
+        Some(self.evaluate_turn_end_state(&sim, opp_id))
     }
 
     /// 第2部 2.2節: 1手先の「相手盤面応答」リスク評価
@@ -2258,7 +2386,12 @@ impl RandomAgent {
     }
 
     /// 最強難易度向けの研究版戦略的意思決定
+    /// 最強難易度（use_lookahead=true時は拡張戦術ヒューリスティック＋高速評価を使用）
     fn choose_action_strongest(&self, engine: &MatchEngine, decision: &Value) -> Value {
+        self.choose_action_strongest_heuristic(engine, decision)
+    }
+
+    fn choose_action_strongest_heuristic(&self, engine: &MatchEngine, decision: &Value) -> Value {
         let kind = decision.get("kind").and_then(|v| v.as_str()).unwrap_or("");
         let opts = decision.get("options").cloned().unwrap_or(json!({}));
 
@@ -2394,11 +2527,10 @@ impl RandomAgent {
                     return json!({"value": {"type": "ASSIST"}});
                 }
 
-                // 4. 手札登場・イベント使用 (同一CardDefIdの重複評価排除 + 局面適応スコアリング)
+                // 4. 手札登場・イベント使用 (同一CardDefIdの重複評価排除 + 局面適応スコアリング + EOTロールアウト)
                 if let Some(act) = find_act("HAND_PLAY") {
                     if let Some(card_ids) = act.get("cardIds").and_then(|v| v.as_array()) {
-                        let mut best_cid: Option<&str> = None;
-                        let mut best_score = i32::MIN;
+                        let mut hand_candidates: Vec<(i32, &str)> = Vec::new();
                         let opp_field_count = opp_ps.map(|o| o.field.len()).unwrap_or(0);
                         let my_field_count = my_ps.field.len();
                         let can_assist_later = find_act("ASSIST").is_some() && !lethal_mode;
@@ -2515,18 +2647,37 @@ impl RandomAgent {
                                         }
 
                                         let score = score_f as i32;
-                                        if score > best_score {
-                                            best_score = score;
-                                            best_cid = Some(cid);
+                                        if score > -1000 {
+                                            hand_candidates.push((score, cid));
                                         }
                                     }
                                 }
                             }
                         }
-                        if let Some(cid) = best_cid {
-                            if best_score > -1000 {
-                                return json!({"value": {"type": "HAND_PLAY", "cardId": cid}});
-                            }
+                        if !hand_candidates.is_empty() {
+                            hand_candidates.sort_by(|a, b| b.0.cmp(&a.0));
+                            let chosen_cid = if self.use_lookahead && hand_candidates.len() >= 2 {
+                                let search_seed = (engine.turn as u64).wrapping_mul(0x9E37_79B9)
+                                    ^ (engine.revision as u64).wrapping_mul(0xBF58_476D)
+                                    ^ 0xA5A5_5A5A;
+                                let mut best_roll_cid = hand_candidates[0].1;
+                                let mut best_roll_val = f64::NEG_INFINITY;
+                                for &(heur_score, cid) in hand_candidates.iter().take(3) {
+                                    let action_val = json!({"value": {"type": "HAND_PLAY", "cardId": cid}});
+                                    let eot_score = self
+                                        .rollout_candidate_to_eot(engine, &opp_id, &action_val, search_seed)
+                                        .unwrap_or(f64::NEG_INFINITY);
+                                    let total = eot_score + (heur_score as f64) * 0.05;
+                                    if total > best_roll_val {
+                                        best_roll_val = total;
+                                        best_roll_cid = cid;
+                                    }
+                                }
+                                best_roll_cid
+                            } else {
+                                hand_candidates[0].1
+                            };
+                            return json!({"value": {"type": "HAND_PLAY", "cardId": chosen_cid}});
                         }
                     }
                 }
@@ -2553,6 +2704,15 @@ impl RandomAgent {
 
                 // 7. 攻撃 (ACTION) vs 推理 (DEDUCE) の統合ルックアヘッド評価
                 let mut best_combat_or_deduce: Option<(i32, Value)> = None;
+                let mut best_char_act: Option<(i32, Value)> = None;
+                let mut best_case_act: Option<(i32, Value)> = None;
+                let mut best_char_ded: Option<(i32, Value)> = None;
+                let mut best_partner_ded: Option<(i32, Value)> = None;
+                let update_best = |slot: &mut Option<(i32, Value)>, score: i32, val: Value| {
+                    if slot.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) {
+                        *slot = Some((score, val));
+                    }
+                };
 
                 if let Some(act) = find_act("ACTION") {
                     let actor_ids = act.get("actorIds").and_then(|v| v.as_array());
@@ -2630,16 +2790,10 @@ impl RandomAgent {
                                                 - sleep_risk / 2
                                                 - blocker_pen;
 
-                                            if score > 0
-                                                && best_combat_or_deduce
-                                                    .as_ref()
-                                                    .map(|(bs, _)| score > *bs)
-                                                    .unwrap_or(true)
-                                            {
-                                                best_combat_or_deduce = Some((
-                                                    score,
-                                                    json!({"value": {"type": "ACTION", "actorId": aid, "targetId": tid}}),
-                                                ));
+                                            if score > 0 {
+                                                let act_v = json!({"value": {"type": "ACTION", "actorId": aid, "targetId": tid}});
+                                                update_best(&mut best_char_act, score, act_v.clone());
+                                                update_best(&mut best_combat_or_deduce, score, act_v);
                                             }
                                         }
                                     } else if opp.r#case.as_ref().map(|c| c.instance_id == tid).unwrap_or(false)
@@ -2669,16 +2823,10 @@ impl RandomAgent {
                                             - lp_penalty
                                             - sleep_risk;
 
-                                        if score > 0
-                                            && best_combat_or_deduce
-                                                .as_ref()
-                                                .map(|(bs, _)| score > *bs)
-                                                .unwrap_or(true)
-                                        {
-                                            best_combat_or_deduce = Some((
-                                                score,
-                                                json!({"value": {"type": "ACTION", "actorId": aid, "targetId": tid}}),
-                                            ));
+                                        if score > 0 {
+                                            let act_v = json!({"value": {"type": "ACTION", "actorId": aid, "targetId": tid}});
+                                            update_best(&mut best_case_act, score, act_v.clone());
+                                            update_best(&mut best_combat_or_deduce, score, act_v);
                                         }
                                     }
                                 }
@@ -2734,14 +2882,9 @@ impl RandomAgent {
                                     .map(|d| d.lp)
                                     .unwrap_or(1);
                                 let score = 3400 + lp * (self.weights.deduce_lp_weight as i32);
-                                if best_combat_or_deduce
-                                    .as_ref()
-                                    .map(|(bs, _)| score > *bs)
-                                    .unwrap_or(true)
-                                {
-                                    best_combat_or_deduce =
-                                        Some((score, json!({"value": {"type": "DEDUCE", "actorId": aid}})));
-                                }
+                                let ded_v = json!({"value": {"type": "DEDUCE", "actorId": aid}});
+                                update_best(&mut best_partner_ded, score, ded_v.clone());
+                                update_best(&mut best_combat_or_deduce, score, ded_v);
                             } else if let Some(fc) = my_ps.field.iter().find(|c| c.instance_id == aid) {
                                 if self.should_preserve_active_blocker(engine, &opp_id, aid) {
                                     continue;
@@ -2761,14 +2904,10 @@ impl RandomAgent {
                                     - sleep_risk
                                     - (ap / 10);
 
-                                if score > 500
-                                    && best_combat_or_deduce
-                                        .as_ref()
-                                        .map(|(bs, _)| score > *bs)
-                                        .unwrap_or(true)
-                                {
-                                    best_combat_or_deduce =
-                                        Some((score, json!({"value": {"type": "DEDUCE", "actorId": aid}})));
+                                if score > 500 {
+                                    let ded_v = json!({"value": {"type": "DEDUCE", "actorId": aid}});
+                                    update_best(&mut best_char_ded, score, ded_v.clone());
+                                    update_best(&mut best_combat_or_deduce, score, ded_v);
                                 }
                             }
                         }
@@ -2776,6 +2915,31 @@ impl RandomAgent {
                 }
 
                 if let Some((_, best_val)) = best_combat_or_deduce {
+                    if self.use_lookahead {
+                        let mut cands: Vec<(i32, Value)> = [best_char_act, best_case_act, best_char_ded, best_partner_ded]
+                            .into_iter()
+                            .flatten()
+                            .collect();
+                        if cands.len() >= 2 {
+                            cands.sort_by(|a, b| b.0.cmp(&a.0));
+                            let search_seed = (engine.turn as u64).wrapping_mul(0x9E37_79B9)
+                                ^ (engine.revision as u64).wrapping_mul(0xBF58_476D)
+                                ^ 0x5A5A_A5A5;
+                            let mut best_roll_val = f64::NEG_INFINITY;
+                            let mut chosen_val = best_val;
+                            for (heur_score, cand_val) in cands.into_iter().take(3) {
+                                let eot_score = self
+                                    .rollout_candidate_to_eot(engine, &opp_id, &cand_val, search_seed)
+                                    .unwrap_or(f64::NEG_INFINITY);
+                                let total = eot_score + (heur_score as f64) * 0.05;
+                                if total > best_roll_val {
+                                    best_roll_val = total;
+                                    chosen_val = cand_val;
+                                }
+                            }
+                            return chosen_val;
+                        }
+                    }
                     return best_val;
                 }
 
@@ -3864,4 +4028,358 @@ fn recommend_tech_cards(
     for (score, name, id, lv_str, reasons) in candidates.into_iter().take(5) {
         println!("   - {} ({} / {}) [評価:{}]: {}", name, id, lv_str, score, reasons.join("・"));
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkReport {
+    pub games: usize,
+    pub wins: usize,
+    pub losses: usize,
+    pub draws: usize,
+    pub win_rate: f64,
+    pub elo_diff: f64,
+    pub gsprt_llr: f64,
+    pub avg_ev_diff: f64,
+    pub avg_decision_ms: f64,
+    pub total_decisions: usize,
+    pub elapsed_secs: f64,
+    pub per_deck: Vec<(String, usize, usize, usize)>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_matchups(num_decks: usize) -> Vec<(usize, usize)> {
+    let mut matchups = Vec::new();
+    if num_decks == 0 {
+        return matchups;
+    }
+    for i in 0..num_decks {
+        matchups.push((i, i));
+        if num_decks > 1 {
+            matchups.push((i, (i + 1) % num_decks));
+        }
+        if num_decks > 2 {
+            matchups.push((i, (i + 2) % num_decks));
+        }
+    }
+    matchups
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn simulate_match_pair(
+    catalog: &CardCatalog,
+    d1: &DeckDefinition,
+    d2: &DeckDefinition,
+    cand_weights: &CpuWeights,
+    pair_seed: u64,
+) -> (usize, usize, usize, i64, u128, usize, (bool, bool), (bool, bool)) {
+    let mut wins = 0usize;
+    let mut losses = 0usize;
+    let mut draws = 0usize;
+    let mut ev_diff_sum = 0i64;
+    let mut cand_ns = 0u128;
+    let mut cand_decs = 0usize;
+
+    let run_one = |cand_is_p1: bool, seed: u64| -> (Option<String>, i32, u128, usize) {
+        let mut engine = MatchEngine::new_with_seed(catalog.clone(), seed);
+        engine.add_player("p1", d1);
+        engine.add_player("p2", d2);
+        engine.start_match();
+
+        let cand_pid = if cand_is_p1 { "p1" } else { "p2" };
+        let base_pid = if cand_is_p1 { "p2" } else { "p1" };
+        let p1_seed = seed ^ 0x9E37_79B9_7F4A_7C15;
+        let p2_seed = seed ^ 0xBF58_476D_1CE4_E5B9;
+        let cand_seed = if cand_is_p1 { p1_seed } else { p2_seed };
+        let base_seed = if cand_is_p1 { p2_seed } else { p1_seed };
+        let cand_agent = RandomAgent::with_seed(cand_pid, cand_weights.clone(), cand_seed);
+        let base_agent = RandomAgent::baseline_strongest(base_pid, base_seed);
+
+        let mut local_ns = 0u128;
+        let mut local_decs = 0usize;
+
+        for _ in 0..800 {
+            if engine.winner_id.is_some() {
+                break;
+            }
+            let Some(dec) = engine.pending_decision.clone() else {
+                break;
+            };
+            let pid = dec.get("playerId").and_then(|v| v.as_str()).unwrap_or("");
+            let ans = if pid == cand_pid {
+                let t0 = std::time::Instant::now();
+                let a = cand_agent.choose_action_with_engine(&engine, &dec);
+                local_ns += t0.elapsed().as_nanos();
+                local_decs += 1;
+                a
+            } else if pid == base_pid {
+                base_agent.choose_action_with_engine(&engine, &dec)
+            } else {
+                break;
+            };
+            if engine.submit_decision(pid, &ans).is_err() {
+                break;
+            }
+        }
+
+        let cand_ev = engine.players.get(cand_pid).map(|p| p.evidence.len() as i32).unwrap_or(0);
+        let base_ev = engine.players.get(base_pid).map(|p| p.evidence.len() as i32).unwrap_or(0);
+        let winner_is_cand = engine.winner_id.as_deref() == Some(cand_pid);
+        let winner_is_base = engine.winner_id.as_deref() == Some(base_pid);
+        let res_w = if winner_is_cand {
+            Some("cand".to_string())
+        } else if winner_is_base {
+            Some("base".to_string())
+        } else {
+            None
+        };
+        (res_w, cand_ev - base_ev, local_ns, local_decs)
+    };
+
+    let (w1, diff1, ns1, dc1) = run_one(true, pair_seed);
+    let (w2, diff2, ns2, dc2) = run_one(false, pair_seed);
+    cand_ns += ns1 + ns2;
+    cand_decs += dc1 + dc2;
+    ev_diff_sum += (diff1 + diff2) as i64;
+
+    let g1_win = w1.as_deref() == Some("cand");
+    let g1_loss = w1.as_deref() == Some("base");
+    let g2_win = w2.as_deref() == Some("cand");
+    let g2_loss = w2.as_deref() == Some("base");
+
+    for (win, loss) in [(g1_win, g1_loss), (g2_win, g2_loss)] {
+        if win {
+            wins += 1;
+        } else if loss {
+            losses += 1;
+        } else {
+            draws += 1;
+        }
+    }
+
+    (wins, losses, draws, ev_diff_sum, cand_ns, cand_decs, (g1_win, g1_loss), (g2_win, g2_loss))
+}
+
+/// Game Autoresearch 用並列ベンチマーク（凍結ベースライン vs 候補 AI）
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_autoresearch_benchmark(
+    catalog: &CardCatalog,
+    decks: &[(String, DeckDefinition)],
+    pairs_per_matchup: usize,
+    base_seed: u64,
+    candidate_weights: &CpuWeights,
+) -> BenchmarkReport {
+    let t_start = std::time::Instant::now();
+    let matchups = build_matchups(decks.len());
+    let mut tasks: Vec<(usize, usize, u64)> = Vec::new();
+    for (m_idx, &(i, j)) in matchups.iter().enumerate() {
+        for p in 0..pairs_per_matchup {
+            let seed = base_seed
+                ^ ((m_idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                ^ ((p as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+            tasks.push((i, j, seed));
+        }
+    }
+
+    let n_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(tasks.len().max(1));
+    let chunk_size = (tasks.len() + n_threads - 1) / n_threads.max(1);
+
+    let mut total_wins = 0usize;
+    let mut total_losses = 0usize;
+    let mut total_draws = 0usize;
+    let mut ev_diff_sum = 0i64;
+    let mut total_ns = 0u128;
+    let mut total_decs = 0usize;
+    let mut gsprt = PairedGsprt::default();
+    let mut per_deck_stats: Vec<(usize, usize, usize)> = vec![(0, 0, 0); decks.len()];
+
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for chunk in tasks.chunks(chunk_size.max(1)) {
+            handles.push(s.spawn(move || {
+                let mut local = Vec::with_capacity(chunk.len());
+                for &(i, j, seed) in chunk {
+                    let res = simulate_match_pair(catalog, &decks[i].1, &decks[j].1, candidate_weights, seed);
+                    local.push((i, j, res));
+                }
+                local
+            }));
+        }
+
+        for h in handles {
+            if let Ok(rows) = h.join() {
+                for (i_idx, j_idx, (w, l, d, evd, ns, dc, (g1w, g1l), (g2w, g2l))) in rows {
+                    total_wins += w;
+                    total_losses += l;
+                    total_draws += d;
+                    ev_diff_sum += evd;
+                    total_ns += ns;
+                    total_decs += dc;
+                    gsprt.record_pair(g1w, g2w);
+                    if g1w {
+                        per_deck_stats[i_idx].0 += 1;
+                    } else if g1l {
+                        per_deck_stats[i_idx].1 += 1;
+                    } else {
+                        per_deck_stats[i_idx].2 += 1;
+                    }
+                    if g2w {
+                        per_deck_stats[j_idx].0 += 1;
+                    } else if g2l {
+                        per_deck_stats[j_idx].1 += 1;
+                    } else {
+                        per_deck_stats[j_idx].2 += 1;
+                    }
+                }
+            }
+        }
+    });
+
+    let games = total_wins + total_losses + total_draws;
+    let win_rate = (total_wins as f64 + 0.5 * total_draws as f64) / games.max(1) as f64;
+    let clamped_wr = win_rate.clamp(0.01, 0.99);
+    let elo_diff = 400.0 * (clamped_wr / (1.0 - clamped_wr)).log10();
+    let avg_ev_diff = ev_diff_sum as f64 / games.max(1) as f64;
+    let avg_decision_ms = if total_decs > 0 {
+        (total_ns as f64 / 1_000_000.0) / total_decs as f64
+    } else {
+        0.0
+    };
+
+    let per_deck = decks
+        .iter()
+        .enumerate()
+        .map(|(idx, (name, _))| {
+            let (w, l, d) = per_deck_stats[idx];
+            (name.clone(), w, l, d)
+        })
+        .collect();
+
+    BenchmarkReport {
+        games,
+        wins: total_wins,
+        losses: total_losses,
+        draws: total_draws,
+        win_rate,
+        elo_diff,
+        gsprt_llr: gsprt.compute_llr(0.0, 20.0),
+        avg_ev_diff,
+        avg_decision_ms,
+        total_decisions: total_decs,
+        elapsed_secs: t_start.elapsed().as_secs_f64(),
+        per_deck,
+    }
+}
+
+/// 全プリセットデッキ混合のマルチスレッド SPSA 学習
+#[cfg(not(target_arch = "wasm32"))]
+pub fn train_cpu_multi_deck(
+    catalog: &CardCatalog,
+    decks: &[(String, DeckDefinition)],
+    generations: usize,
+    pairs_per_gen: usize,
+    save_path: &str,
+) -> CpuWeights {
+    let mut best = CpuWeights::load_or_default(save_path);
+    let mut rng = rand::thread_rng();
+    let scales = CpuWeights::spsa_scales();
+    let matchups = build_matchups(decks.len());
+    let n_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(pairs_per_gen.max(1));
+
+    println!(
+        "🧠 マルチデッキ自己対戦学習を開始 (世代数: {}, 世代あたりペア: {}, デッキ数: {}, スレッド数: {})",
+        generations, pairs_per_gen, decks.len(), n_threads
+    );
+
+    for gen in 1..=generations {
+        let n_f = gen as f64;
+        let c_decay = 1.0 / n_f.powf(0.101);
+        let r_n = 0.25 / (n_f + 4.0).powf(0.602);
+
+        let base_theta = best.to_vec();
+        let delta: Vec<f64> = (0..base_theta.len())
+            .map(|_| if rng.gen_bool(0.5) { 1.0 } else { -1.0 })
+            .collect();
+        let theta_plus: Vec<f64> = base_theta
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| v + c_decay * scales[i] * delta[i])
+            .collect();
+        let theta_minus: Vec<f64> = base_theta
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| v - c_decay * scales[i] * delta[i])
+            .collect();
+
+        let w_plus = best.from_perturbed(&theta_plus);
+        let w_minus = best.from_perturbed(&theta_minus);
+
+        let mut pair_tasks = Vec::with_capacity(pairs_per_gen);
+        for p in 0..pairs_per_gen {
+            let (i, j) = matchups[p % matchups.len()];
+            pair_tasks.push((i, j, rng.gen::<u64>()));
+        }
+        let chunk_size = (pair_tasks.len() + n_threads - 1) / n_threads.max(1);
+
+        let mut plus_wins = 0usize;
+        let mut minus_wins = 0usize;
+        let mut ev_diff_sum = 0i32;
+        let mut gsprt = PairedGsprt::default();
+
+        let wp = &w_plus;
+        let wm = &w_minus;
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for chunk in pair_tasks.chunks(chunk_size.max(1)) {
+                handles.push(s.spawn(move || {
+                    let mut out = Vec::with_capacity(chunk.len());
+                    for &(i, j, seed) in chunk {
+                        let (w1, diff1, _, _) = simulate_match(catalog, &decks[i].1, &decks[j].1, wp, wm, seed);
+                        let (w2, diff2, _, _) = simulate_match(catalog, &decks[i].1, &decks[j].1, wm, wp, seed);
+                        out.push((w1, diff1, w2, diff2));
+                    }
+                    out
+                }));
+            }
+            for h in handles {
+                if let Ok(rows) = h.join() {
+                    for (w1, diff1, w2, diff2) in rows {
+                        let g1_pw = w1.as_deref() == Some("p1");
+                        let g2_pw = w2.as_deref() == Some("p2");
+                        gsprt.record_pair(g1_pw, g2_pw);
+                        if g1_pw { plus_wins += 1; } else if w1.as_deref() == Some("p2") { minus_wins += 1; }
+                        if g2_pw { plus_wins += 1; } else if w2.as_deref() == Some("p1") { minus_wins += 1; }
+                        ev_diff_sum += diff1 - diff2;
+                    }
+                }
+            }
+        });
+
+        let total_games = (pairs_per_gen * 2) as f64;
+        let win_diff = (plus_wins as f64 - minus_wins as f64) / total_games;
+        let ev_diff_avg = ev_diff_sum as f64 / total_games;
+        let grad_signal = win_diff + 0.08 * ev_diff_avg;
+        let llr = gsprt.compute_llr(0.0, 20.0);
+
+        let updated_theta: Vec<f64> = base_theta
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| v + r_n * scales[i] * grad_signal * delta[i])
+            .collect();
+        best = best.from_perturbed(&updated_theta);
+
+        println!(
+            "  Gen {:2}/{}: +Win={} -Win={} EvDiff={:+.2} LLR={:+.2}",
+            gen, generations, plus_wins, minus_wins, ev_diff_avg, llr
+        );
+    }
+    let _ = best.save(save_path);
+    best
 }

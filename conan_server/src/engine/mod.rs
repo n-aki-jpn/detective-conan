@@ -485,4 +485,111 @@ impl MatchEngine {
         self.phase = MatchPhase::MULLIGAN_FIRST;
         self.prompt_mulligan(&p1_id);
     }
+
+    /// 先読み探索・ロールアウト用の超軽量クローンを作成する。
+    /// - `CardCatalog` は対戦中の全ゾーンで使用されているカード定義のみに絞る（2,400枚超の raw_json クローンを回避）。
+    /// - `logs` / `pending_file_logs` / `replay_log` は空にする。
+    /// - 情報リーク（山札カンニング）を防ぐため、探索側シードで各プレイヤーの非公開 `deck` を再シャッフルする。
+    pub fn clone_for_search(&self, search_seed: u64) -> Self {
+        let mut mini_defs = HashMap::new();
+        for ps in self.players.values() {
+            for c in ps
+                .deck
+                .iter()
+                .chain(ps.hand.iter())
+                .chain(ps.field.iter())
+                .chain(ps.file.iter())
+                .chain(ps.evidence.iter())
+                .chain(ps.remove.iter())
+                .chain(ps.partner.iter())
+                .chain(ps.r#case.iter())
+            {
+                if !mini_defs.contains_key(&c.definition_id) {
+                    if let Some(def) = self.catalog.get(&c.definition_id) {
+                        mini_defs.insert(c.definition_id.clone(), def.clone());
+                    }
+                }
+                for sc in &c.set_cards {
+                    if !mini_defs.contains_key(&sc.definition_id) {
+                        if let Some(def) = self.catalog.get(&sc.definition_id) {
+                            mini_defs.insert(sc.definition_id.clone(), def.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let mini_catalog = CardCatalog {
+            catalog_version: self.catalog.catalog_version.clone(),
+            definitions: mini_defs,
+            raw_json: Value::Null,
+        };
+
+        let mut search_rng = StdRng::seed_from_u64(search_seed);
+        let mut cloned_players = self.players.clone();
+        for pid in &self.player_order {
+            if let Some(ps) = cloned_players.get_mut(pid) {
+                ps.deck.shuffle(&mut search_rng);
+            }
+        }
+
+        Self {
+            catalog: mini_catalog,
+            players: cloned_players,
+            player_order: self.player_order.clone(),
+            phase: self.phase,
+            turn: self.turn,
+            turn_player_id: self.turn_player_id.clone(),
+            revision: self.revision,
+            next_instance_id: self.next_instance_id,
+            next_decision_id: self.next_decision_id,
+            pending_decision: self.pending_decision.clone(),
+            winner_id: self.winner_id.clone(),
+            finish_reason: self.finish_reason.clone(),
+            action_context: self.action_context.clone(),
+            contact_ap_buffs: self.contact_ap_buffs.clone(),
+            contact_removed_actors_this_turn: self.contact_removed_actors_this_turn.clone(),
+            turn_clause_usage: self.turn_clause_usage.clone(),
+            turn_field_plays_by_player: self.turn_field_plays_by_player.clone(),
+            turn_disguise_blocked_players: self.turn_disguise_blocked_players.clone(),
+            turn_hint_blocked_players: self.turn_hint_blocked_players.clone(),
+            turn_cutin_blocked_players: self.turn_cutin_blocked_players.clone(),
+            turn_event_blocked_players: self.turn_event_blocked_players.clone(),
+            turn_name_bans: self.turn_name_bans.clone(),
+            is_executing_clause_plan: self.is_executing_clause_plan,
+            refreshed_players: self.refreshed_players.clone(),
+            self_entered_field_players_this_turn: self.self_entered_field_players_this_turn.clone(),
+            acted_this_turn_ids: self.acted_this_turn_ids.clone(),
+            granted_on_remove_draw_until_opp_end: self.granted_on_remove_draw_until_opp_end.clone(),
+            granted_abilities_this_turn: self.granted_abilities_this_turn.clone(),
+            played_by_effect_events: self.played_by_effect_events,
+            last_deployed_count: self.last_deployed_count,
+            last_removed_black_cutin_count: self.last_removed_black_cutin_count,
+            last_chosen_added_to_hand: self.last_chosen_added_to_hand,
+            last_chosen_level: self.last_chosen_level,
+            last_chosen_name: self.last_chosen_name.clone(),
+            last_chosen_instance_id: self.last_chosen_instance_id.clone(),
+            last_deployed_instance_id: self.last_deployed_instance_id.clone(),
+            last_cost_flipped_evidence_count: self.last_cost_flipped_evidence_count,
+            last_removed_level_sum: self.last_removed_level_sum,
+            last_removed_ap_sum: self.last_removed_ap_sum,
+            last_removed_char_state: self.last_removed_char_state.clone(),
+            last_disguise_replaced_name: self.last_disguise_replaced_name.clone(),
+            last_slept_names: self.last_slept_names.clone(),
+            next_opp_evidence_remove_triggers: self.next_opp_evidence_remove_triggers.clone(),
+            action_hirameki_blocked_player: self.action_hirameki_blocked_player.clone(),
+            pending_hint_trigger: self.pending_hint_trigger.clone(),
+            pending_ally_play: self.pending_ally_play.clone(),
+            pending_clause_queue: self.pending_clause_queue.clone(),
+            pending_enter_field_queue: self.pending_enter_field_queue.clone(),
+            pending_trigger_order_tasks: self.pending_trigger_order_tasks.clone(),
+            field_overflow_excluded_ids: self.field_overflow_excluded_ids.clone(),
+            logs: Vec::new(),
+            pending_file_logs: Vec::new(),
+            match_id: String::new(),
+            match_seed: search_seed,
+            rng: search_rng,
+            event_seq: self.event_seq,
+            replay_log: Vec::new(),
+        }
+    }
 }

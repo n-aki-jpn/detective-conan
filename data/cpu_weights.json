@@ -1,14 +1,52 @@
 {
-  "level_weight": 1160.5792554745,
-  "ap_weight": 1.4969402305494408,
-  "lp_weight": 509.5062437712779,
-  "rush_bonus": 1266.6863067844922,
-  "on_play_bonus": 1138.4356408934527,
-  "event_penalty": -347.8149771615102,
-  "removal_bonus": 585.0223842273056,
+  "level_weight": 1050.0,
+  "ap_weight": 1.0,
+  "lp_weight": 650.0,
+  "rush_bonus": 1450.0,
+  "on_play_bonus": 950.0,
+  "event_penalty": -200.0,
+  "removal_bonus": 1200.0,
   "assist_min_field": 2,
-  "deduce_lp_weight": 1000.0,
-  "attack_remove_weight": 1200.0,
-  "case_attack_bonus": 800.0,
-  "disguise_ap_threshold": 555
+  "deduce_lp_weight": 1250.0,
+  "attack_remove_weight": 1600.0,
+  "case_attack_bonus": 1150.0,
+  "disguise_ap_threshold": 1000,
+  "evidence_distance_weight": {
+    "early": 1800.0,
+    "late": 5200.0
+  },
+  "file_diff_weight": {
+    "early": 900.0,
+    "late": 1400.0
+  },
+  "file_six_threshold_bonus": {
+    "early": 400.0,
+    "late": 2600.0
+  },
+  "file_seven_threshold_bonus": {
+    "early": 700.0,
+    "late": 1800.0
+  },
+  "file_drop_below_six_penalty": {
+    "early": -300.0,
+    "late": -3800.0
+  },
+  "active_posture_mult": 1.0,
+  "sleep_posture_mult": 0.65,
+  "ap_lp_cross_weight": {
+    "early": 0.18,
+    "late": 0.3
+  },
+  "active_blocker_weight": {
+    "early": 550.0,
+    "late": 1750.0
+  },
+  "hand_quality_weight": {
+    "early": 420.0,
+    "late": 680.0
+  },
+  "lethal_threat_penalty": -6500.0,
+  "deck_refresh_danger_penalty": -2400.0,
+  "zero_evidence_control_bonus": 750.0,
+  "opponent_response_discount": 0.85
 }

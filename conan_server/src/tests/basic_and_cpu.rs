@@ -1048,3 +1048,47 @@ use super::*;
         assert_eq!(guard_ans["value"]["guardCardId"], "p2_mid");
     }
 
+    #[test]
+    fn test_clone_for_search_is_lightweight_and_isolated() {
+        let cat_path = if std::path::Path::new("data/dummy/cards.json").exists() {
+            "data/dummy/cards.json"
+        } else {
+            "../data/dummy/cards.json"
+        };
+        let deck_path = if std::path::Path::new("data/dummy/deck.json").exists() {
+            "data/dummy/deck.json"
+        } else {
+            "../data/dummy/deck.json"
+        };
+        let catalog = CardCatalog::load_from_json(cat_path).expect("catalog load failed");
+        let deck_raw = std::fs::read_to_string(deck_path).expect("deck load failed");
+        let deck: models::DeckDefinition = serde_json::from_str(&deck_raw).expect("deck parse failed");
+
+        let mut engine = MatchEngine::new_with_seed(catalog, 12345);
+        engine.add_player("p1", &deck);
+        engine.add_player("p2", &deck);
+        engine.start_match();
+
+        let orig_rev = engine.revision;
+        let orig_catalog_len = engine.catalog.definitions.len();
+        assert!(orig_catalog_len > 1000, "full catalog should be large");
+
+        let mut sim = engine.clone_for_search(999);
+        assert!(
+            sim.catalog.definitions.len() <= 80,
+            "search catalog should only contain in-play definitions, got {}",
+            sim.catalog.definitions.len()
+        );
+        assert!(sim.catalog.raw_json.is_null());
+        assert!(sim.logs.is_empty());
+
+        let dec = sim.pending_decision.clone().expect("mulligan pending");
+        let pid = dec["playerId"].as_str().unwrap().to_string();
+        sim.submit_decision(&pid, &serde_json::json!({"value": {"cardIds": []}}))
+            .expect("sim submit_decision should succeed");
+
+        // 元エンジンは変更されていないこと
+        assert_eq!(engine.revision, orig_rev);
+        assert!(sim.revision > orig_rev);
+    }
+
