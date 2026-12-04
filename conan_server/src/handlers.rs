@@ -387,6 +387,49 @@ pub async fn handle_get_replay(
     }
 }
 
+/// 指定 match_id のリプレイを盤面フレーム列（Canvas リプレイ検証器用）へ展開して返す
+pub async fn handle_get_replay_frames(
+    State(state): State<SharedState>,
+    AxumPath(match_id): AxumPath<String>,
+) -> impl IntoResponse {
+    let (catalog, events) = {
+        let mgr = state.lock().unwrap();
+        let Some(evs) = mgr.get_replay(&match_id) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "replay not found", "matchId": match_id })),
+            )
+                .into_response();
+        };
+        (mgr.catalog.clone(), evs)
+    };
+    let rendered = crate::audit_and_fuzz::replay_events_to_frames(&catalog, &events);
+    Json(rendered).into_response()
+}
+
+/// アップロードされた JSONL テキストまたはイベント配列を盤面フレーム列へ展開して返す
+pub async fn handle_render_replay(
+    State(state): State<SharedState>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    let catalog = {
+        let mgr = state.lock().unwrap();
+        mgr.catalog.clone()
+    };
+    let mut events: Vec<Value> = Vec::new();
+    if let Some(arr) = body.get("events").and_then(|v| v.as_array()) {
+        events = arr.clone();
+    } else if let Some(jsonl) = body.get("jsonl").and_then(|v| v.as_str()) {
+        for line in jsonl.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            if let Ok(ev) = serde_json::from_str::<Value>(line) {
+                events.push(ev);
+            }
+        }
+    }
+    let rendered = crate::audit_and_fuzz::replay_events_to_frames(&catalog, &events);
+    Json(rendered).into_response()
+}
+
 pub async fn handle_create_room(
     State(state): State<SharedState>,
     _user: AuthUser,
@@ -815,7 +858,9 @@ pub fn build_api_router(state: SharedState) -> axum::Router {
         .route("/api/state", get(handle_state))
         .route("/api/logs", get(handle_get_logs))
         .route("/api/replays", get(handle_list_replays))
+        .route("/api/replays/render", post(handle_render_replay))
         .route("/api/replays/:id", get(handle_get_replay))
+        .route("/api/replays/:id/frames", get(handle_get_replay_frames))
         .route("/api/catalog", get(handle_catalog))
         .route("/api/deck", get(handle_deck))
         .route("/api/decks", get(handle_list_decks))

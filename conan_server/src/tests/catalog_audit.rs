@@ -158,3 +158,29 @@ fn test_catalog_cards_have_pack_metadata_and_restrictions_apply() {
         .unwrap();
     assert_eq!(normal_p01["isRestricted"], false);
 }
+
+#[test]
+fn test_static_audit_and_replay_frames_smoke() {
+    let cat = load_test_catalog();
+    let tmp_dir = std::env::temp_dir().join("conan_audit_smoke");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let report = tmp_dir.join("card_audit.md");
+    let summary = crate::audit_and_fuzz::run_static_card_audit(&cat, report.to_str().unwrap());
+    assert!(summary.audited_definitions > 100);
+    assert!(report.exists());
+
+    let dummy_events = vec![serde_json::json!({
+        "type": "state",
+        "step": 0,
+        "turn": 1,
+        "revision": 1,
+        "phase": "MAIN",
+        "turnPlayerId": "player1",
+        "totalCards": 84,
+        "p1": {},
+        "p2": {}
+    })];
+    let rendered = crate::audit_and_fuzz::replay_events_to_frames(&cat, &dummy_events);
+    assert_eq!(rendered["frameCount"], 1);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

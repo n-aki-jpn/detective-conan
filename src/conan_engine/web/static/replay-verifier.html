@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Conan TCG - Visual Replay Verifier</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 {
+      font-size: 15px;
+      margin: 0 8px 0 0;
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    select, button, input[type="file"] {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.danger {
+      background: rgba(239, 68, 68, 0.18);
+      border-color: var(--danger);
+      color: #fecaca;
+    }
+    .drop-hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-left: auto;
+    }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 330px;
+      min-height: 0;
+    }
+    .canvas-wrap {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 8px;
+      min-width: 0;
+      min-height: 0;
+      background: #0b1120;
+    }
+    canvas {
+      max-width: 100%;
+      max-height: calc(100% - 64px);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #0f172a;
+      cursor: pointer;
+    }
+    .controls {
+      width: 100%;
+      max-width: 1100px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      padding: 6px 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .timeline-box {
+      position: relative;
+      flex: 1;
+      display: flex;
+      align-items: center;
+    }
+    .timeline-box input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+    }
+    .anomaly-markers {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .anomaly-marker {
+      position: absolute;
+      top: 2px;
+      width: 4px;
+      height: 16px;
+      background: var(--danger);
+      border-radius: 2px;
+      transform: translateX(-50%);
+    }
+    aside {
+      border-left: 1px solid var(--border);
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .side-section {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .side-section h2 {
+      font-size: 13px;
+      margin: 0 0 6px;
+      color: var(--accent);
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 3px 10px;
+      font-size: 12px;
+    }
+    .meta-grid .k { color: var(--muted); }
+    .anomaly-list {
+      max-height: 130px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .anomaly-item {
+      text-align: left;
+      padding: 5px 8px;
+      font-size: 12px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.5);
+      border-radius: 5px;
+      color: #fecaca;
+    }
+    .log-box {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+    }
+    .log-line { margin-bottom: 4px; color: #cbd5e1; }
+    .log-line.anom { color: #fca5a5; font-weight: 600; }
+    dialog {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      max-width: 560px;
+      width: 92vw;
+      padding: 16px;
+    }
+    dialog::backdrop { background: rgba(2, 6, 23, 0.72); }
+    .modal-body {
+      display: grid;
+      grid-template-columns: 180px 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    .modal-body img {
+      width: 100%;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      margin-right: 4px;
+    }
+    body.dragging .canvas-wrap::after {
+      content: "ここに .jsonl リプレイファイルをドロップ";
+      position: absolute;
+      inset: 12px;
+      border: 2px dashed var(--accent);
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.85);
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      color: var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🔍 Visual Replay Verifier</h1>
+    <select id="replay-select" aria-label="サーバー上のリプレイ一覧">
+      <option value="">-- リプレイを選択 --</option>
+    </select>
+    <button id="btn-reload-list" type="button">一覧更新</button>
+    <label style="font-size:12px; color:var(--muted);">
+      JSONL読込:
+      <input id="file-input" type="file" accept=".jsonl,.json,.txt" />
+    </label>
+    <button id="btn-jump-anomaly" class="danger" type="button" disabled>⚠️ 異常へジャンプ</button>
+    <span class="drop-hint">操作: Space 再生/停止 | ←/→ 1手移動 | カードクリックで詳細</span>
+  </header>
+
+  <main>
+    <section class="canvas-wrap">
+      <canvas id="board" width="1280" height="800"></canvas>
+      <div class="controls">
+        <button id="btn-prev" type="button">◀ 戻る</button>
+        <button id="btn-play" type="button">▶ 再生</button>
+        <button id="btn-next" type="button">進む ▶</button>
+        <select id="speed-select" aria-label="再生速度">
+          <option value="900">0.5x</option>
+          <option value="500" selected>1x</option>
+          <option value="250">2x</option>
+          <option value="120">4x</option>
+        </select>
+        <div class="timeline-box">
+          <input id="timeline" type="range" min="0" max="0" value="0" />
+          <div id="anomaly-markers" class="anomaly-markers"></div>
+        </div>
+        <span id="frame-counter" style="font-size:12px; min-width:86px; text-align:right;">0 / 0</span>
+      </div>
+    </section>
+
+    <aside>
+      <div class="side-section">
+        <h2>盤面メタ情報</h2>
+        <div class="meta-grid" id="meta-grid">
+          <span class="k">試合ID</span><span id="m-match">-</span>
+          <span class="k">シード</span><span id="m-seed">-</span>
+          <span class="k">ターン / Rev</span><span id="m-turn">-</span>
+          <span class="k">フェーズ</span><span id="m-phase">-</span>
+          <span class="k">総カード枚数</span><span id="m-total">-</span>
+          <span class="k">直前アクション</span><span id="m-action">-</span>
+        </div>
+      </div>
+      <div class="side-section">
+        <h2>異常・不変条件アラート</h2>
+        <div class="anomaly-list" id="anomaly-list">
+          <span style="font-size:12px; color:var(--muted);">検出された異常はありません</span>
+        </div>
+      </div>
+      <div class="log-box" id="log-box">
+        <div class="log-line">リプレイを選択するか、.jsonl ファイルをドロップしてください。</div>
+      </div>
+    </aside>
+  </main>
+
+  <dialog id="card-modal">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <strong id="modal-title" style="font-size:16px;">カード詳細</strong>
+      <button id="modal-close" type="button">閉じる</button>
+    </div>
+    <div class="modal-body">
+      <img id="modal-img" alt="カード画像" />
+      <div>
+        <div id="modal-badges" style="margin-bottom:8px;"></div>
+        <p id="modal-desc" style="font-size:13px; line-height:1.5; white-space:pre-wrap; margin:0;"></p>
+        <div id="modal-set" style="margin-top:10px; font-size:12px; color:var(--muted);"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <script>
+    const canvas = document.getElementById("board");
+    const ctx = canvas.getContext("2d");
+    const replaySelect = document.getElementById("replay-select");
+    const timeline = document.getElementById("timeline");
+    const frameCounter = document.getElementById("frame-counter");
+    const btnPlay = document.getElementById("btn-play");
+    const btnPrev = document.getElementById("btn-prev");
+    const btnNext = document.getElementById("btn-next");
+    const btnJumpAnomaly = document.getElementById("btn-jump-anomaly");
+    const speedSelect = document.getElementById("speed-select");
+    const anomalyMarkersEl = document.getElementById("anomaly-markers");
+    const anomalyListEl = document.getElementById("anomaly-list");
+    const logBox = document.getElementById("log-box");
+    const modal = document.getElementById("card-modal");
+
+    let catalogMap = {};
+    let frames = [];
+    let currentIdx = 0;
+    let playTimer = null;
+    let matchMeta = { matchId: "-", seed: "-" };
+    let hitBoxes = [];
+    const imgCache = new Map();
+
+    const W = 1280;
+    const H = 800;
+
+    function resolveImageBase() {
+      return location.protocol === "file:" ? "./card-images/" : "/card-images/";
+    }
+
+    function getCardImageUrl(card) {
+      if (!card) return null;
+      const def = catalogMap[card.definitionId];
+      const path = card.mainPath || (def && def.mainPath) || card.mainThumb || (def && def.mainThumb);
+      if (!path) return null;
+      return resolveImageBase() + path;
+    }
+
+    function loadCardImage(url) {
+      if (!url) return null;
+      const cached = imgCache.get(url);
+      if (cached) return cached.complete && cached.naturalWidth > 0 ? cached : null;
+      const img = new Image();
+      img.onload = () => renderFrame();
+      img.src = url;
+      imgCache.set(url, img);
+      return null;
+    }
+
+    async function loadCatalog() {
+      if (location.protocol === "file:") return;
+      try {
+        const res = await fetch("/api/catalog");
+        if (!res.ok) return;
+        const data = await res.json();
+        for (const c of data.cards || []) {
+          catalogMap[c.definitionId] = c;
+        }
+      } catch (_) {}
+    }
+
+    async function loadReplayList() {
+      if (location.protocol === "file:") return;
+      try {
+        const res = await fetch("/api/replays?limit=100");
+        if (!res.ok) return;
+        const data = await res.json();
+        const cur = replaySelect.value;
+        replaySelect.innerHTML = '<option value="">-- リプレイを選択 --</option>';
+        for (const r of data.replays || []) {
+          const opt = document.createElement("option");
+          opt.value = r.matchId;
+          const anomTag = r.hasAnomaly ? `[⚠️ ${r.anomalyKind || "ANOMALY"} T${r.anomalyTurn ?? "?"}] ` : "";
+          opt.textContent = `${anomTag}${r.matchId} (${r.eventCount}件 / winner:${r.winnerId || "-"})`;
+          replaySelect.appendChild(opt);
+        }
+        if (cur) replaySelect.value = cur;
+      } catch (_) {}
+    }
+
+    async function loadReplayById(id) {
+      if (!id) return;
+      stopPlay();
+      const res = await fetch(`/api/replays/${encodeURIComponent(id)}/frames`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setReplayData(data);
+    }
+
+    async function loadJsonlText(text, fileName) {
+      stopPlay();
+      const events = [];
+      for (const line of text.split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t) continue;
+        try { events.push(JSON.parse(t)); } catch (_) {}
+      }
+      const embedded = events.filter(e => e.type === "state");
+      if (embedded.length > 0) {
+        const start = events.find(e => e.type === "match_start");
+        const anom = events.find(e => e.type === "anomaly");
+        setReplayData({
+          matchId: (start && start.matchId) || fileName,
+          seed: start ? start.seed : "-",
+          anomaly: anom || null,
+          frames: embedded
+        });
+        return;
+      }
+      if (location.protocol === "file:") {
+        alert("decision のみの JSONL を展開するにはローカルサーバー経由（http://localhost:8000/replay-verifier.html）で開いてください。");
+        return;
+      }
+      const res = await fetch("/api/replays/render", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ events })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setReplayData(data);
+      }
+    }
+
+    function setReplayData(data) {
+      frames = data.frames || [];
+      matchMeta = { matchId: data.matchId || "-", seed: data.seed ?? "-" };
+      currentIdx = 0;
+      timeline.max = Math.max(0, frames.length - 1);
+      timeline.value = 0;
+
+      // 異常フレーム抽出
+      const anomIndices = [];
+      anomalyMarkersEl.innerHTML = "";
+      anomalyListEl.innerHTML = "";
+      frames.forEach((f, idx) => {
+        if (f.anomaly) anomIndices.push({ idx, anomaly: f.anomaly });
+      });
+
+      btnJumpAnomaly.disabled = anomIndices.length === 0;
+      if (anomIndices.length === 0) {
+        anomalyListEl.innerHTML = '<span style="font-size:12px; color:var(--muted);">検出された異常はありません</span>';
+      } else {
+        for (const item of anomIndices) {
+          const mk = document.createElement("div");
+          mk.className = "anomaly-marker";
+          const pct = frames.length > 1 ? (item.idx / (frames.length - 1)) * 100 : 0;
+          mk.style.left = pct + "%";
+          anomalyMarkersEl.appendChild(mk);
+
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "anomaly-item";
+          btn.textContent = `F${item.idx} [T${item.anomaly.turn ?? "?"}] ${item.anomaly.kind}: ${item.anomaly.detail}`;
+          btn.onclick = () => goToFrame(item.idx);
+          anomalyListEl.appendChild(btn);
+        }
+      }
+      renderFrame();
+    }
+
+    function goToFrame(idx) {
+      if (frames.length === 0) return;
+      currentIdx = Math.max(0, Math.min(frames.length - 1, idx));
+      timeline.value = currentIdx;
+      renderFrame();
+    }
+
+    function drawCard(card, x, y, w, h, opts = {}) {
+      const { faceDown = false, label = "", forceSleep = false } = opts;
+      const isSleep = forceSleep || (card && card.orientation === "SLEEP");
+      const isStun = card && card.orientation === "STUN";
+
+      ctx.save();
+      if (isSleep) {
+        ctx.translate(x + w / 2, y + h / 2);
+        ctx.rotate(Math.PI / 2);
+        ctx.translate(-(x + w / 2), -(y + h / 2));
+      }
+
+      // カード枠
+      ctx.fillStyle = "#1e293b";
+      ctx.strokeStyle = isStun ? "#ef4444" : "#475569";
+      ctx.lineWidth = isStun ? 3 : 1.5;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      if (card && !faceDown) {
+        const url = getCardImageUrl(card);
+        const img = loadCardImage(url);
+        if (img) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(x + 1, y + 1, w - 2, h - 2, 4);
+          ctx.clip();
+          ctx.drawImage(img, x + 1, y + 1, w - 2, h - 2);
+          ctx.restore();
+        } else {
+          ctx.fillStyle = "#cbd5e1";
+          ctx.font = "10px sans-serif";
+          ctx.fillText((card.name || card.definitionId || "").slice(0, 8), x + 4, y + 16);
+        }
+
+        // AP/LP バッジ
+        if (card.cardType === "CHARACTER" && card.ap > 0) {
+          ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+          ctx.fillRect(x + 2, y + h - 18, w - 4, 16);
+          ctx.fillStyle = "#fde047";
+          ctx.font = "bold 10px monospace";
+          ctx.fillText(`${card.ap} L${card.lp}`, x + 4, y + h - 6);
+        }
+        // セットカード数バッジ
+        if (card.setCards && card.setCards.length > 0) {
+          ctx.fillStyle = "#38bdf8";
+          ctx.fillRect(x + w - 22, y + 2, 20, 14);
+          ctx.fillStyle = "#0f172a";
+          ctx.font = "bold 10px monospace";
+          ctx.fillText(`+${card.setCards.length}`, x + w - 20, y + 13);
+        }
+      } else {
+        ctx.fillStyle = "#1d4ed8";
+        ctx.fillRect(x + 4, y + 4, w - 8, h - 8);
+        ctx.fillStyle = "#93c5fd";
+        ctx.font = "bold 11px sans-serif";
+        ctx.fillText(label || "BACK", x + 8, y + h / 2 + 4);
+      }
+
+      if (isStun) {
+        ctx.fillStyle = "rgba(239,68,68,0.85)";
+        ctx.fillRect(x + 2, y + 2, 34, 14);
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 9px sans-serif";
+        ctx.fillText("STUN", x + 5, y + 12);
+      }
+      ctx.restore();
+
+      if (card && !faceDown) {
+        hitBoxes.push({ x, y, w, h, card });
+      }
+    }
+
+    function drawPlayerSide(ps, isTop) {
+      if (!ps) return;
+      const baseY = isTop ? 14 : 434;
+      const handY = isTop ? baseY : baseY + 230;
+      const fieldY = isTop ? baseY + 118 : baseY + 95;
+      const zoneY = isTop ? baseY + 118 : baseY + 95;
+
+      // プレイヤー情報ラベル
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "bold 13px sans-serif";
+      const phaseTxt = ps.casePhase === "RESOLUTION" ? "解決編" : "事件編";
+      ctx.fillText(
+        `${ps.playerId} (${ps.isFirstPlayer ? "先攻" : "後攻"}) | ${phaseTxt} | FILE:${ps.fileCount} | 証拠:${(ps.evidence || []).length} | 山札:${ps.deckCount}`,
+        16,
+        isTop ? baseY + 104 : baseY + 18
+      );
+
+      // 左側ゾーン: 事件・パートナー・証拠・FILE・リムーブ
+      const caseCard = ps.case;
+      drawCard(caseCard, 16, zoneY, 72, 100, { label: "事件" });
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "11px sans-serif";
+      ctx.fillText("事件", 38, zoneY + 114);
+
+      drawCard(ps.partner, 98, zoneY, 72, 100, { label: "Partner" });
+      ctx.fillText("パートナー", 104, zoneY + 114);
+
+      // 証拠
+      const evArr = ps.evidence || [];
+      const topEv = evArr.length > 0 ? evArr[evArr.length - 1] : null;
+      drawCard(topEv, 180, zoneY, 72, 100, { faceDown: topEv ? !topEv.faceUp : true, label: `証拠 ${evArr.length}` });
+      ctx.fillStyle = "#fde047";
+      ctx.fillText(`証拠 (${evArr.length})`, 188, zoneY + 114);
+
+      // FILE
+      const fileArr = ps.file || [];
+      const topFile = fileArr.length > 0 ? fileArr[fileArr.length - 1] : null;
+      drawCard(topFile, 262, zoneY, 64, 90, { faceDown: true, label: `FILE ${ps.fileCount}` });
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillText(`FILE (${ps.fileCount})`, 266, zoneY + 104);
+
+      // リムーブ
+      const remArr = ps.remove || [];
+      const topRem = remArr.length > 0 ? remArr[remArr.length - 1] : null;
+      drawCard(topRem, 336, zoneY, 64, 90, { label: `RM ${remArr.length}` });
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillText(`リムーブ (${remArr.length})`, 336, zoneY + 104);
+
+      // 現場 (最大5枚)
+      const field = ps.field || [];
+      for (let i = 0; i < 5; i++) {
+        const fx = 430 + i * 116;
+        if (i < field.length) {
+          drawCard(field[i], fx, fieldY, 82, 114);
+        } else {
+          ctx.strokeStyle = "#1e293b";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(fx, fieldY, 82, 114);
+        }
+      }
+
+      // 手札
+      const hand = ps.hand || [];
+      const step = hand.length > 10 ? Math.min(68, (W - 60) / hand.length) : 72;
+      hand.forEach((c, idx) => {
+        drawCard(c, 16 + idx * step, handY, 66, 92);
+      });
+    }
+
+    function renderFrame() {
+      const dpr = window.devicePixelRatio || 1;
+      if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      hitBoxes = [];
+
+      if (frames.length === 0) {
+        ctx.fillStyle = "#64748b";
+        ctx.font = "16px sans-serif";
+        ctx.fillText("リプレイが読み込まれていません", 480, 400);
+        return;
+      }
+
+      const f = frames[currentIdx];
+      frameCounter.textContent = `${currentIdx + 1} / ${frames.length}`;
+
+      drawPlayerSide(f.p2, true);
+      drawPlayerSide(f.p1, false);
+
+      // 中央ステータスバー
+      ctx.fillStyle = f.anomaly ? "rgba(127, 29, 29, 0.9)" : "#1e293b";
+      ctx.fillRect(0, 382, W, 38);
+      ctx.strokeStyle = f.anomaly ? "#ef4444" : "#334155";
+      ctx.beginPath();
+      ctx.moveTo(0, 382); ctx.lineTo(W, 382);
+      ctx.moveTo(0, 420); ctx.lineTo(W, 420);
+      ctx.stroke();
+
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "bold 13px sans-serif";
+      const info = `T${f.turn} (rev:${f.revision}) | ${f.phase} | 手番: ${f.turnPlayerId} | 総カード: ${f.totalCards ?? "-"} | ${f.action || ""}`;
+      ctx.fillText(info.slice(0, 120), 16, 406);
+
+      if (f.anomaly) {
+        ctx.fillStyle = "#fecaca";
+        ctx.font = "bold 13px sans-serif";
+        ctx.fillText(`⚠️ ${f.anomaly.kind}: ${f.anomaly.detail}`.slice(0, 60), 820, 406);
+      }
+
+      // サイドパネル更新
+      document.getElementById("m-match").textContent = matchMeta.matchId;
+      document.getElementById("m-seed").textContent = String(matchMeta.seed);
+      document.getElementById("m-turn").textContent = `T${f.turn} / rev ${f.revision}`;
+      document.getElementById("m-phase").textContent = `${f.phase} (${f.turnPlayerId})`;
+      document.getElementById("m-total").textContent = String(f.totalCards ?? "-");
+      document.getElementById("m-action").textContent = f.action || "-";
+
+      logBox.innerHTML = "";
+      if (f.anomaly) {
+        const div = document.createElement("div");
+        div.className = "log-line anom";
+        div.textContent = `⚠️ [${f.anomaly.kind}] ${f.anomaly.detail}`;
+        logBox.appendChild(div);
+      }
+      for (const l of f.logs || []) {
+        const div = document.createElement("div");
+        div.className = "log-line";
+        div.textContent = l;
+        logBox.appendChild(div);
+      }
+    }
+
+    function stopPlay() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+      }
+      btnPlay.textContent = "▶ 再生";
+    }
+
+    function togglePlay() {
+      if (playTimer) {
+        stopPlay();
+        return;
+      }
+      if (frames.length === 0) return;
+      if (currentIdx >= frames.length - 1) currentIdx = 0;
+      btnPlay.textContent = "⏸ 停止";
+      playTimer = setInterval(() => {
+        if (currentIdx >= frames.length - 1) {
+          stopPlay();
+          return;
+        }
+        goToFrame(currentIdx + 1);
+      }, Number(speedSelect.value));
+    }
+
+    canvas.addEventListener("click", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const cx = ((e.clientX - rect.left) / rect.width) * W;
+      const cy = ((e.clientY - rect.top) / rect.height) * H;
+      for (let i = hitBoxes.length - 1; i >= 0; i--) {
+        const b = hitBoxes[i];
+        if (cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h) {
+          showCardModal(b.card);
+          break;
+        }
+      }
+    });
+
+    function showCardModal(card) {
+      const def = catalogMap[card.definitionId] || {};
+      document.getElementById("modal-title").textContent = `${card.name || card.definitionId} (${card.definitionId})`;
+      const imgEl = document.getElementById("modal-img");
+      imgEl.src = getCardImageUrl(card) || "";
+      document.getElementById("modal-badges").innerHTML =
+        `<span class="badge">Lv.${card.level ?? 0}</span>` +
+        `<span class="badge">AP ${card.ap ?? 0}</span>` +
+        `<span class="badge">LP ${card.lp ?? 0}</span>` +
+        `<span class="badge">${card.orientation || "ACTIVE"}</span>`;
+      document.getElementById("modal-desc").textContent = card.description || def.description || "(効果テキストなし)";
+      const setNames = (card.setCards || []).map(sc => `${sc.name || sc.definitionId}${sc.faceUp ? "" : "(裏)"}`);
+      document.getElementById("modal-set").textContent = setNames.length ? `セット中: ${setNames.join(", ")}` : "";
+      modal.showModal();
+    }
+
+    document.getElementById("modal-close").onclick = () => modal.close();
+    replaySelect.onchange = () => loadReplayById(replaySelect.value);
+    document.getElementById("btn-reload-list").onclick = loadReplayList;
+    btnPrev.onclick = () => { stopPlay(); goToFrame(currentIdx - 1); };
+    btnNext.onclick = () => { stopPlay(); goToFrame(currentIdx + 1); };
+    btnPlay.onclick = togglePlay;
+    speedSelect.onchange = () => { if (playTimer) { stopPlay(); togglePlay(); } };
+    timeline.oninput = () => { stopPlay(); goToFrame(Number(timeline.value)); };
+    btnJumpAnomaly.onclick = () => {
+      stopPlay();
+      const idx = frames.findIndex(f => !!f.anomaly);
+      if (idx >= 0) goToFrame(idx);
+    };
+
+    document.getElementById("file-input").onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      loadJsonlText(await file.text(), file.name);
+    };
+
+    window.addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("dragging"); });
+    window.addEventListener("dragleave", () => document.body.classList.remove("dragging"));
+    window.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      document.body.classList.remove("dragging");
+      const file = e.dataTransfer.files[0];
+      if (file) loadJsonlText(await file.text(), file.name);
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (modal.open) return;
+      if (e.key === "ArrowLeft") { stopPlay(); goToFrame(currentIdx - 1); }
+      else if (e.key === "ArrowRight") { stopPlay(); goToFrame(currentIdx + 1); }
+      else if (e.key === " ") { e.preventDefault(); togglePlay(); }
+    });
+
+    (async () => {
+      await loadCatalog();
+      await loadReplayList();
+      renderFrame();
+    })();
+  </script>
+</body>
+</html>

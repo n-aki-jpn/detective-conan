@@ -1094,6 +1094,7 @@ impl MatchManager {
                 };
                 let mut start: Option<Value> = None;
                 let mut end: Option<Value> = None;
+                let mut anomaly: Option<Value> = None;
                 let mut event_count = 0usize;
                 for line in content.lines() {
                     let line = line.trim();
@@ -1105,6 +1106,7 @@ impl MatchManager {
                         match ev.get("type").and_then(|t| t.as_str()) {
                             Some("match_start") => start = Some(ev),
                             Some("match_end") => end = Some(ev),
+                            Some("anomaly") => anomaly = Some(ev),
                             _ => {}
                         }
                     }
@@ -1132,6 +1134,9 @@ impl MatchManager {
                         "winnerId": end.as_ref().and_then(|e| e.get("winnerId").cloned()),
                         "finishReason": end.as_ref().and_then(|e| e.get("finishReason").cloned()),
                         "finished": end.is_some(),
+                        "hasAnomaly": anomaly.is_some(),
+                        "anomalyKind": anomaly.as_ref().and_then(|a| a.get("kind").cloned()),
+                        "anomalyTurn": anomaly.as_ref().and_then(|a| a.get("turn").cloned()),
                         "startedAt": ts,
                     }),
                 ));

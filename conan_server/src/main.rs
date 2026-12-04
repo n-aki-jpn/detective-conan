@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 mod agent;
+mod audit_and_fuzz;
 mod catalog;
 mod effects;
 mod engine;
@@ -222,6 +223,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             decks.push(("default".to_string(), mgr.deck_def.clone()));
         }
         agent::train_cpu_multi_deck(&mgr.catalog, &decks, generations, pairs_per_gen, save_path);
+        return Ok(());
+    }
+
+    if args.get(1).map(|s| s.as_str()) == Some("audit-cards") {
+        let out_path = args.get(2).map(|s| s.as_str()).unwrap_or("reports/card_audit.md");
+        let summary = audit_and_fuzz::run_static_card_audit(&mgr.catalog, out_path);
+        println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+        return Ok(());
+    }
+
+    if args.get(1).map(|s| s.as_str()) == Some("fuzz") {
+        let num_matches: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1000);
+        let base_seed: u64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1000);
+        let out_path = args.get(4).map(|s| s.as_str()).unwrap_or("reports/fuzz_report.md");
+        let summary = audit_and_fuzz::run_invariant_fuzz(&mgr.catalog, num_matches, base_seed, out_path);
+        println!("{}", serde_json::to_string_pretty(&summary).unwrap());
         return Ok(());
     }
 
